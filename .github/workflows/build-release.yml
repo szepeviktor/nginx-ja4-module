@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    name: Debian ${{ matrix.debian }} / amd64
+    name: ${{ matrix.target }} / amd64
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -22,38 +22,58 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        debian: ['12', '13']
+        include:
+          - {target: debian12, image: 'debian:12-slim'}
+          - {target: debian13, image: 'debian:13-slim'}
+          - {target: ubuntu22.04, image: 'ubuntu:22.04'}
+          - {target: ubuntu24.04, image: 'ubuntu:24.04'}
+          - {target: ubuntu26.04, image: 'ubuntu:26.04'}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       # Keep JavaScript actions on the host, including for older Debian/glibc.
-      - name: Compile and test in the official Debian image
+      - name: Compile and test in the matching distro image
         env:
-          DEBIAN_VERSION: ${{ matrix.debian }}
+          TARGET: ${{ matrix.target }}
+          IMAGE: ${{ matrix.image }}
         run: |
           docker run --rm --platform linux/amd64 \
             --volume "$GITHUB_WORKSPACE:/src" --workdir /src \
             --env DEBIAN_FRONTEND=noninteractive \
-            --env DEBIAN_VERSION \
-            "docker.io/library/debian:${DEBIAN_VERSION}-slim" \
+            --env TARGET \
+            "docker.io/library/${IMAGE}" \
             bash -euc '
+              dev_packages="nginx-dev libpcre2-dev"
+              if [ "$TARGET" = ubuntu22.04 ]; then
+                dev_packages="dpkg-dev libpcre3-dev"
+                for suite in jammy jammy-updates jammy-security; do
+                  echo "deb-src http://archive.ubuntu.com/ubuntu $suite main universe"
+                done > /etc/apt/sources.list.d/ja4-source.list
+              fi
               apt-get update
               apt-get install --no-install-recommends -y \
-                nginx nginx-dev build-essential libssl-dev libpcre2-dev \
+                nginx $dev_packages build-essential libssl-dev \
                 zlib1g-dev binutils openssl python3 python3-h2
+              if [ "$TARGET" = ubuntu22.04 ]; then
+                mkdir -p /tmp/nginx-source
+                cd /tmp/nginx-source
+                apt-get source "nginx=$(dpkg-query -W -f="\${source:Version}" nginx-common)"
+                export NGINX_SOURCE="$(find "$PWD" -mindepth 1 -maxdepth 1 -type d -name "nginx-*" -print -quit)"
+                cd /src
+              fi
               make
               make test
               NGINX_BINARY=/usr/sbin/nginx \
                 JA4_MODULE="$PWD/build/objs/ngx_http_ja4_module.so" make integration
               mkdir -p dist
-              asset="ngx_http_ja4_module-debian${DEBIAN_VERSION}-amd64"
+              asset="ngx_http_ja4_module-${TARGET}-amd64"
               install -m 644 build/objs/ngx_http_ja4_module.so "dist/${asset}.so"
               strip --strip-unneeded "dist/${asset}.so"
               {
                 cat /etc/os-release
-                dpkg-query -W nginx nginx-dev libc6 libssl-dev
+                dpkg-query -W nginx nginx-common libc6 libssl-dev
                 cc --version
                 /usr/sbin/nginx -V 2>&1
               } > "dist/${asset}.buildinfo.txt"
@@ -68,59 +88,14 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ngx_http_ja4_module-debian${{ matrix.debian }}-amd64
-          path: dist/*
-          if-no-files-found: error
-
-  ubuntu:
-    name: Ubuntu ${{ matrix.ubuntu }} / amd64 DEB
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    strategy:
-      fail-fast: false
-      matrix:
-        ubuntu: ['22.04', '24.04', '26.04']
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Build, install and test Ubuntu package
-        env:
-          UBUNTU_VERSION: ${{ matrix.ubuntu }}
-        run: |
-          PACKAGE_VERSION="0~git$(git show -s --format=%ct HEAD).${GITHUB_SHA:0:12}"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            PACKAGE_VERSION="${GITHUB_REF_NAME#v}"
-          fi
-          export PACKAGE_VERSION
-          docker run --rm --platform linux/amd64 \
-            --volume "$GITHUB_WORKSPACE:/src" --workdir /src \
-            --env DEBIAN_FRONTEND=noninteractive --env PACKAGE_VERSION \
-            "docker.io/library/ubuntu:${UBUNTU_VERSION}" \
-            bash packaging/build-ubuntu.sh
-
-      - name: Attest package build provenance
-        if: github.event_name != 'pull_request'
-        uses: actions/attest@v4
-        with:
-          subject-path: dist/*
-
-      - name: Upload Ubuntu packages
-        uses: actions/upload-artifact@v7
-        with:
-          name: ngx_http_ja4_module-ubuntu${{ matrix.ubuntu }}-amd64
+          name: ngx_http_ja4_module-${{ matrix.target }}-amd64
           path: dist/*
           if-no-files-found: error
 
   release:
     name: Upload release assets
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [build, ubuntu]
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -134,7 +109,7 @@ jobs:
 
       - name: Generate checksums
         working-directory: dist
-        run: sha256sum ./*.so ./*.deb ./*.buildinfo.txt > SHA256SUMS
+        run: sha256sum ./*.so ./*.buildinfo.txt > SHA256SUMS
 
       - name: Create release and upload modules
         env:

@@ -7,27 +7,14 @@ CI builds and tests modules against Debian 12 and 13 nginx packages.
 Debian 11 is excluded because it does not provide the `nginx-dev` package
 used by this build.
 
-CI also builds amd64 DEB packages for Ubuntu 22.04, 24.04 and 26.04 using
-each release's official container and the exact Ubuntu nginx source package
-matching the installed nginx. Ubuntu 22.04 uses PCRE1 development headers
-for nginx 1.18 and does not require `nginx-dev`. Each package is installed
-and checked with `nginx -t` and the integration suite before upload.
-
-Download the matching `libnginx-mod-http-ja4_*_amd64.deb` from the workflow
-artifacts or a tagged release, then install it with:
-
-```sh
-sudo apt install ./libnginx-mod-http-ja4_*_amd64.deb
-sudo nginx -t && sudo systemctl reload nginx
-```
-
-The package installs the module under `/usr/lib/nginx/modules` and a load
-configuration under `/etc/nginx/modules-enabled`. Its exact nginx version
-dependency prevents installation against a different nginx package version;
-rebuild after nginx updates. Remove any manually added JA4 `load_module`
-directive before installation to avoid loading the module twice.
-Ubuntu DEBs and their build information are included in release checksums
-and artifact attestations, alongside the existing Debian module assets.
+CI also builds and tests amd64 `.so` modules for Ubuntu 22.04, 24.04 and
+26.04. Ubuntu 22.04 uses the matching Ubuntu nginx source package and PCRE1
+headers because it has no `nginx-dev`; the other releases use `nginx-dev`.
+Download the module matching your distribution and nginx version from the
+workflow artifacts or tagged releases, then follow the installation steps below
+using that file. Ubuntu assets use names such as
+`ngx_http_ja4_module-ubuntu22.04-amd64.so` and include build information,
+checksums on releases, and artifact attestations.
 
 ## Build and install on Debian
 
