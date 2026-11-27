@@ -1,4 +1,4 @@
-name: Build Debian nginx modules
+name: Build Debian and Ubuntu nginx modules
 
 on:
   push:
@@ -72,10 +72,55 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  ubuntu:
+    name: Ubuntu ${{ matrix.ubuntu }} / amd64 DEB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ['22.04', '24.04', '26.04']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build, install and test Ubuntu package
+        env:
+          UBUNTU_VERSION: ${{ matrix.ubuntu }}
+        run: |
+          PACKAGE_VERSION="0~git$(git show -s --format=%ct HEAD).${GITHUB_SHA:0:12}"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            PACKAGE_VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          export PACKAGE_VERSION
+          docker run --rm --platform linux/amd64 \
+            --volume "$GITHUB_WORKSPACE:/src" --workdir /src \
+            --env DEBIAN_FRONTEND=noninteractive --env PACKAGE_VERSION \
+            "docker.io/library/ubuntu:${UBUNTU_VERSION}" \
+            bash packaging/build-ubuntu.sh
+
+      - name: Attest package build provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/*
+
+      - name: Upload Ubuntu packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: ngx_http_ja4_module-ubuntu${{ matrix.ubuntu }}-amd64
+          path: dist/*
+          if-no-files-found: error
+
   release:
     name: Upload release assets
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, ubuntu]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -83,13 +128,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: ngx_http_ja4_module-debian*-amd64
+          pattern: ngx_http_ja4_module-*-amd64
           merge-multiple: true
           path: dist
 
       - name: Generate checksums
         working-directory: dist
-        run: sha256sum ./*.so ./*.buildinfo.txt > SHA256SUMS
+        run: sha256sum ./*.so ./*.deb ./*.buildinfo.txt > SHA256SUMS
 
       - name: Create release and upload modules
         env:
