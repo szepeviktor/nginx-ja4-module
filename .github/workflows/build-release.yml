@@ -109,21 +109,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up download tool
-        uses: jdx/mise-action@v3
-        with:
-          install_args: github:lexiforest/curl-impersonate@2.3.3
-          cache: false
-
       - name: Download pinned OpenResty source and RunCloud signing key
         run: |
           mkdir -p "$RUNNER_TEMP/runcloud-inputs"
-          mise exec github:lexiforest/curl-impersonate@2.3.3 -- \
-            curl_chrome145 --fail --location --silent --show-error --retry 3 \
+          curl --fail --location --silent --show-error --retry 3 \
             https://openresty.org/download/openresty-1.31.9.1.tar.gz \
             --output "$RUNNER_TEMP/runcloud-inputs/openresty-1.31.9.1.tar.gz"
-          mise exec github:lexiforest/curl-impersonate@2.3.3 -- \
-            curl_chrome145 --fail --location --silent --show-error --retry 3 \
+          curl --fail --location --silent --show-error --retry 3 \
             https://release.runcloud.io/runcloud.key \
             --output "$RUNNER_TEMP/runcloud-inputs/runcloud.key"
 
