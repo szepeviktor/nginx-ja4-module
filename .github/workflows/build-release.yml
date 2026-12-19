@@ -1,4 +1,4 @@
-name: Build Debian and Ubuntu nginx modules
+name: Build Debian, Ubuntu and RunCloud nginx modules
 
 on:
   push:
@@ -92,10 +92,69 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  runcloud:
+    name: runcloud-ubuntu${{ matrix.ubuntu }} / amd64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ['22.04', '24.04', '26.04']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up download tool
+        uses: jdx/mise-action@v3
+        with:
+          install_args: github:lexiforest/curl-impersonate@2.3.3
+          cache: false
+
+      - name: Download pinned OpenResty source and RunCloud signing key
+        run: |
+          mkdir -p "$RUNNER_TEMP/runcloud-inputs"
+          mise exec github:lexiforest/curl-impersonate@2.3.3 -- \
+            curl_chrome145 --fail --location --silent --show-error --retry 3 \
+            https://openresty.org/download/openresty-1.31.9.1.tar.gz \
+            --output "$RUNNER_TEMP/runcloud-inputs/openresty-1.31.9.1.tar.gz"
+          mise exec github:lexiforest/curl-impersonate@2.3.3 -- \
+            curl_chrome145 --fail --location --silent --show-error --retry 3 \
+            https://release.runcloud.io/runcloud.key \
+            --output "$RUNNER_TEMP/runcloud-inputs/runcloud.key"
+
+      - name: Compile and test against the RunCloud package
+        env:
+          UBUNTU: ${{ matrix.ubuntu }}
+        run: |
+          docker run --rm --platform linux/amd64 \
+            --volume "$GITHUB_WORKSPACE:/src" --workdir /src \
+            --volume "$RUNNER_TEMP/runcloud-inputs:/inputs:ro" \
+            --env DEBIAN_FRONTEND=noninteractive \
+            "docker.io/library/ubuntu:${UBUNTU}" \
+            bash packaging/build-runcloud.sh
+
+      - name: Attest module build provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/*
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ngx_http_ja4_module-runcloud-ubuntu${{ matrix.ubuntu }}-amd64
+          path: dist/*
+          if-no-files-found: error
+
   release:
     name: Upload release assets
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, runcloud]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

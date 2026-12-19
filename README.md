@@ -16,6 +16,24 @@ using that file. Ubuntu assets use names such as
 `ngx_http_ja4_module-ubuntu22.04-amd64.so` and include build information,
 checksums on releases, and artifact attestations.
 
+CI also builds amd64 modules for RunCloud on Ubuntu 22.04, 24.04 and 26.04,
+named `ngx_http_ja4_module-runcloud-ubuntu24.04-amd64.so` (with the matching
+Ubuntu version). These builds target `nginx-rc` package
+`1.31.9-1+ubuntu<version>+1`, reporting `nginx-rc/1.31.9.1`. They use the
+checksum-pinned OpenResty 1.31.9.1 bundled nginx source and the vendor binary's
+core feature switches, without adding `--with-compat`. Each stripped module
+must pass the TLS integration suite with the original installed `nginx-rc`
+executable before it is uploaded. This is tested compatibility, not a claim
+of official RunCloud support or compatibility with other package versions.
+
+RunCloud statically links OpenSSL. Its module builds set `JA4_OPENSSL_LIBS=''`
+to resolve OpenSSL symbols from nginx-rc rather than link another OpenSSL
+implementation. Other builds retain the default `-lssl -lcrypto`.
+RunCloud modules use `/usr/lib/nginx-rc/modules`; load the module in the main
+context of `/etc/nginx-rc/nginx.conf`, then check with `nginx-rc -t` before
+reloading `nginx-rc`. Check how RunCloud manages the main configuration before
+editing it. The Debian `modules-enabled` instructions below do not apply.
+
 ## Build and install on Debian
 
 For nginx installed from Debian's repositories, use the matching `nginx-dev`

@@ -10,5 +10,6 @@ ngx_module_name=ngx_http_ja4_module
 ngx_module_srcs="$ngx_addon_dir/ngx_http_ja4_module.c $ngx_addon_dir/ja4.c"
 ngx_module_incs="$ngx_addon_dir"
 ngx_module_deps="$ngx_addon_dir/ja4.h"
-ngx_module_libs="-lssl -lcrypto"
+# Static-OpenSSL nginx builds must resolve these symbols from nginx itself.
+ngx_module_libs=${JA4_OPENSSL_LIBS-"-lssl -lcrypto"}
 . auto/module

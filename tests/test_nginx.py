@@ -36,7 +36,10 @@ class NginxTests(ParserHarness):
                         '-out', str(root / 'cert.pem'), '-days', '1',
                         '-subj', '/CN=localhost'], check=True, capture_output=True)
         version_text = subprocess.check_output([binary, '-v'], stderr=subprocess.STDOUT, text=True)
-        version = tuple(map(int, re.search(r'nginx/(\d+)\.(\d+)\.(\d+)', version_text).groups()))
+        version_match = re.search(r'(?:nginx(?:-rc)?|openresty)/(\d+)\.(\d+)\.(\d+)', version_text)
+        if version_match is None:
+            raise RuntimeError(f'Unrecognized nginx version: {version_text.strip()}')
+        version = tuple(map(int, version_match.groups()))
         listen_http2 = ' http2' if version < (1, 25, 1) else ''
         http2_directive = 'http2 on;' if version >= (1, 25, 1) else ''
         servers = ''
