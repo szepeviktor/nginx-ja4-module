@@ -112,7 +112,8 @@ class QuicTests(ParserHarness):
             self.assertEqual(check.returncode, 0, check.stderr)
         else:
             self.assertNotEqual(check.returncode, 0)
-            self.assertIn('invalid parameter "quic"', check.stderr)
+            self.assertRegex(check.stderr, r'invalid parameter "quic"|'
+                             r'the "quic" parameter requires ngx_http_v3_module')
 
     def assert_replies(self, hello, replies, flag='d', vhost='first'):
         expected = tuple('[q' + value[1:] + ']' for value in self.compute(hello))
