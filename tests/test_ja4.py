@@ -52,6 +52,9 @@ class ParserHarness(unittest.TestCase):
         cls.lib.ja4_compute.argtypes = [ctypes.c_void_p, ctypes.c_size_t,
                                        ctypes.POINTER(Result)]
         cls.lib.ja4_compute.restype = ctypes.c_int
+        cls.lib.ja4_compute_transport.argtypes = [ctypes.c_void_p, ctypes.c_size_t,
+                                                ctypes.c_char, ctypes.POINTER(Result)]
+        cls.lib.ja4_compute_transport.restype = ctypes.c_int
         cls.libc = ctypes.CDLL(None)
         cls.libc.free.argtypes = [ctypes.c_void_p]
 
@@ -70,6 +73,27 @@ class ParserHarness(unittest.TestCase):
 
 
 class ParserTests(ParserHarness):
+    def test_transport(self):
+        data = hello(extensions=[(43, vec(words([0x0304]), 1)),
+                                 (16, vec(vec(b'h3', 1)))])
+        tcp = self.compute(data)
+        for transport in (b't', b'q', b'd', b'\x00'):
+            result = Result()
+            ok = self.lib.ja4_compute_transport(data, len(data), transport,
+                                                ctypes.byref(result))
+            if transport not in (b't', b'q'):
+                self.assertEqual(ok, 0)
+                self.assertFalse(result.raw)
+                self.assertEqual(result.fingerprint, b'')
+                continue
+            self.assertEqual(ok, 1)
+            try:
+                prefix = transport.decode()
+                self.assertEqual(result.fingerprint.decode(), prefix + tcp[0][1:])
+                self.assertEqual(ctypes.string_at(result.raw).decode(), prefix + tcp[1][1:])
+            finally:
+                self.libc.free(result.raw)
+
     def test_published_spec_vector(self):
         # FoxIO technical_details/JA4.md, full worked example.
         ciphers = [0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030,

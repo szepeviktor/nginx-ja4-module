@@ -91,6 +91,12 @@ static const char *version_name(unsigned n)
 
 int ja4_compute(const unsigned char *message, size_t length, ja4_result *result)
 {
+    return ja4_compute_transport(message, length, 't', result);
+}
+
+int ja4_compute_transport(const unsigned char *message, size_t length,
+    char transport, ja4_result *result)
+{
     cursor c, part, cipherdata, extdata, e, data, list;
     ids ciphers = {0}, extensions = {0}, signatures = {0};
     unsigned version, type, ext_count = 0, has_sni = 0;
@@ -102,6 +108,7 @@ int ja4_compute(const unsigned char *message, size_t length, ja4_result *result)
 
     if (!result) return 0;
     memset(result, 0, sizeof(*result));
+    if (transport != 't' && transport != 'q') return 0;
     if (!message || length < 4 || length > 131072 || message[0] != 1 ||
         (((size_t)message[1] << 16) | ((size_t)message[2] << 8) | message[3]) != length - 4)
         return 0;
@@ -166,7 +173,7 @@ int ja4_compute(const unsigned char *message, size_t length, ja4_result *result)
     }
     qsort(ciphers.v, ciphers.n, sizeof(uint16_t), compare_id);
     qsort(extensions.v, extensions.n, sizeof(uint16_t), compare_id);
-    snprintf(prefix, sizeof(prefix), "t%s%c%02u%02u%s", version_name(version),
+    snprintf(prefix, sizeof(prefix), "%c%s%c%02u%02u%s", transport, version_name(version),
              has_sni ? 'd' : 'i', (unsigned)(ciphers.n > 99 ? 99 : ciphers.n),
              ext_count > 99 ? 99 : ext_count, alpn);
     raw = malloc(16 + 5 * (ciphers.n + extensions.n + signatures.n));

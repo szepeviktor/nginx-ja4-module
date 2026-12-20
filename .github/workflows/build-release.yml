@@ -23,11 +23,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {target: debian12, image: 'debian:12-slim'}
-          - {target: debian13, image: 'debian:13-slim'}
-          - {target: ubuntu22.04, image: 'ubuntu:22.04'}
-          - {target: ubuntu24.04, image: 'ubuntu:24.04'}
-          - {target: ubuntu26.04, image: 'ubuntu:26.04'}
+          - {target: debian12, image: 'debian:12-slim', quic: none}
+          - {target: debian13, image: 'debian:13-slim', quic: compat}
+          - {target: ubuntu22.04, image: 'ubuntu:22.04', quic: none}
+          - {target: ubuntu24.04, image: 'ubuntu:24.04', quic: none}
+          - {target: ubuntu26.04, image: 'ubuntu:26.04', quic: compat}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,11 +38,13 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           IMAGE: ${{ matrix.image }}
+          JA4_EXPECT_QUIC: ${{ matrix.quic }}
         run: |
           docker run --rm --platform linux/amd64 \
             --volume "$GITHUB_WORKSPACE:/src" --workdir /src \
             --env DEBIAN_FRONTEND=noninteractive \
             --env TARGET \
+            --env JA4_EXPECT_QUIC \
             "docker.io/library/${IMAGE}" \
             bash -euc '
               dev_packages="nginx-dev libpcre2-dev"
@@ -63,14 +65,22 @@ jobs:
                 export NGINX_SOURCE="$(find "$PWD" -mindepth 1 -maxdepth 1 -type d -name "nginx-*" -print -quit)"
                 cd /src
               fi
+              export NGINX_CONFIGURE="--with-compat --with-http_ssl_module --with-http_v2_module"
+              if [ "$JA4_EXPECT_QUIC" != none ]; then
+                NGINX_CONFIGURE="$NGINX_CONFIGURE --with-http_v3_module"
+                apt-get install --no-install-recommends -y python3-venv
+                python3 -m venv --system-site-packages /tmp/ja4-quic-tests
+                /tmp/ja4-quic-tests/bin/python3 -m pip install --no-cache-dir -r tests/requirements-quic.txt
+                export PATH="/tmp/ja4-quic-tests/bin:$PATH"
+              fi
               make
               make test
-              NGINX_BINARY=/usr/sbin/nginx \
-                JA4_MODULE="$PWD/build/objs/ngx_http_ja4_module.so" make integration
               mkdir -p dist
               asset="ngx_http_ja4_module-${TARGET}-amd64"
               install -m 644 build/objs/ngx_http_ja4_module.so "dist/${asset}.so"
               strip --strip-unneeded "dist/${asset}.so"
+              NGINX_BINARY=/usr/sbin/nginx \
+                JA4_MODULE="$PWD/dist/${asset}.so" make integration
               {
                 cat /etc/os-release
                 dpkg-query -W nginx nginx-common libc6 libssl-dev

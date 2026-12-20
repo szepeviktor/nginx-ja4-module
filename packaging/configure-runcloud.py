@@ -15,6 +15,9 @@ if not re.search(r'^nginx version: nginx-rc/1\.31\.9\.1$', version_text, re.M):
     raise SystemExit('Unsupported RunCloud version; review the source pin and build settings')
 if 'built with OpenSSL 3.' not in version_text:
     raise SystemExit('Expected RunCloud with OpenSSL 3.x')
+openssl_version = re.search(r'built with OpenSSL (\d+)\.(\d+)\.(\d+)', version_text)
+if openssl_version is None or tuple(map(int, openssl_version.groups())) < (3, 5, 1):
+    raise SystemExit('Expected RunCloud with the native OpenSSL QUIC API')
 
 # Keep the feature switches that determine nginx structures and its module
 # signature. Vendor paths, compiler/linker flags and static third-party modules
@@ -37,4 +40,4 @@ print(shlex.join(command), flush=True)
 # nginx-rc statically links and exports OpenSSL. Linking the module against
 # Ubuntu's shared libssl would introduce a second OpenSSL implementation.
 subprocess.run(command, cwd=source, check=True,
-               env={**os.environ, 'JA4_OPENSSL_LIBS': ''})
+               env={**os.environ, 'JA4_OPENSSL_LIBS': '', 'JA4_QUIC_MODE': 'native'})

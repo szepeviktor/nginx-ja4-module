@@ -1,7 +1,8 @@
 # nginx JA4 dynamic module
 
 This HTTP module exports `$ja4` and `$ja4_raw` for incoming TLS connections,
-using the shared parser in `ja4.c`. No nginx patch is required.
+using the shared parser in `ja4.c`. HTTP/3 connections export QUIC fingerprints
+where the target nginx supports HTTP/3. No nginx patch is required.
 
 CI builds and tests modules against Debian 12 and 13 nginx packages.
 Debian 11 is excluded because it does not provide the `nginx-dev` package
@@ -189,16 +190,45 @@ parses have missing variables (empty when interpolated, `-` in access logs).
 Client headers never supply the values. TLS must terminate at this nginx.
 
 The initial ClientHello is retained across HelloRetryRequest and renegotiation,
-and shared by keepalive requests and HTTP/2 streams. State belongs to nginx's
+and shared by keepalive requests, HTTP/2 streams and HTTP/3 streams. State belongs to nginx's
 connection pool, so reloading into a configuration without the module is safe.
 When upgrading from a version that registered an OpenSSL free callback, fully
 restart nginx once to clear that callback from the existing master process.
-SNI, ALPN and certificate callbacks are left
-untouched. This module installs an OpenSSL context message callback; another
-module installing the same callback can conflict, and unknown callbacks cannot
-be chained. HTTP/3/QUIC, DTLS and stream/mail modules are outside its scope.
-QUIC fingerprinting is deferred to preserve existing JA4 blocklist behavior; existing rules are not guaranteed to cover HTTP/3 connections.
+ALPN and certificate callbacks are left untouched. This module installs an
+OpenSSL context message callback. On nginx's OpenSSL QUIC compatibility path,
+it also installs a ClientHello callback and reconstructs the handshake from
+OpenSSL's accessors, leaving nginx's per-connection message callback intact.
+Where nginx has its own ClientHello callback for SNI, the module delegates to it.
+Other modules replacing either capture callback can conflict; unknown callbacks
+cannot be chained. DTLS and stream/mail modules are outside its scope.
 Target OpenSSL 1.1.1 or 3.x; the tested build uses nginx 1.28.0 and OpenSSL 3.x.
+
+## HTTP/3
+
+TCP fingerprints start with `t`; QUIC fingerprints start with `q`, including
+`$ja4_raw`. Existing TCP blocklist entries do not automatically cover QUIC
+clients, whose ALPN and other ClientHello fields may also differ.
+
+The capture path is selected at compile time. Native OpenSSL QUIC builds use
+the message callback; compatibility builds use the ClientHello accessors.
+There is no runtime switch. RunCloud builds explicitly set
+`JA4_QUIC_MODE=native` because nginx-rc's static OpenSSL can be newer than the
+build system's headers. Ordinary builds use `JA4_QUIC_MODE=auto` (the default).
+
+| Release target | Packaged nginx | HTTP/3 capture |
+| --- | --- | --- |
+| Debian 12 | 1.22.1 | No HTTP/3 in the package |
+| Ubuntu 22.04 | 1.18.0 | No HTTP/3 in the package |
+| Ubuntu 24.04 | 1.24.0 | No HTTP/3 in the package |
+| Debian 13 | 1.26.3 | Compatibility ClientHello callback |
+| Ubuntu 26.04 | 1.28.3 | Compatibility ClientHello callback |
+| RunCloud on Ubuntu 22.04, 24.04, 26.04 | nginx-rc 1.31.9.1 | Native message callback |
+
+For a local HTTP/3 build, add `--with-http_v3_module` to `NGINX_CONFIGURE`
+alongside the existing configure flags. The module must be built with QUIC
+enabled when the target nginx uses it. Enable HTTP/3 in nginx with
+`listen 443 quic;` alongside the existing `listen 443 ssl;` and the usual
+certificate settings. Merely loading this module does not enable HTTP/3.
 
 ## Tests
 
@@ -214,8 +244,12 @@ NGINX_BINARY=/path/to/nginx/objs/nginx \
 JA4_MODULE=/path/to/nginx/objs/ngx_http_ja4_module.so \
 python3 tests/test_reload.py
 NGINX_BINARY=/path/to/nginx/objs/nginx \
+JA4_MODULE=/path/to/nginx/objs/ngx_http_ja4_module.so \
 NGINX_BUILD_DIR=/path/to/nginx \
 python3 tests/test_allocations.py
+NGINX_BINARY=/path/to/nginx/objs/nginx \
+JA4_MODULE=/path/to/nginx/objs/ngx_http_ja4_module.so \
+python3 tests/test_quic.py
 ```
 
 Tests run an isolated, unprivileged loopback server with temporary certificates.
@@ -225,10 +259,21 @@ tests use the optional Python `h2` package. Reload tests remove and restore the
 module while checking TLS connections and worker stability. No system
 configuration is changed.
 
+HTTP/3 targets require the dependencies in `tests/requirements-quic.txt`.
+Tests compare both variables with the ClientHello actually serialized by
+aioquic, cover SNI and its absence, concurrent and sequential HTTP/3 streams,
+session resumption, TCP on the same port, and unloading/reloading the module.
+The release matrix requires `JA4_EXPECT_QUIC=none`, `compat` or `native` for
+each target and checks the compiled capture path. Targets without HTTP/3 must
+reject a QUIC listener; HTTP/3 targets must produce a correct fingerprint and
+never silently skip for a missing client dependency or missing capture.
+
 Allocation-failure tests relink the matching build's module objects into a
 temporary test module with GNU linker wrappers; release modules contain no
 fault-injection code. They fail each of the six parser/connection allocation
-sites under TLS 1.2 and 1.3, check missing variables and keepalive responses,
+sites under TLS 1.2 and 1.3 and QUIC (eight sites on the compatibility path,
+including the OpenSSL extension list and reconstructed handshake), check missing
+variables and keepalive/HTTP/3 responses,
 verify recovery on the next connection, and account for every parser allocation
 and free. `make integration` runs these tests using `BUILD_DIR` (default: `build`);
 set `JA4_OPENSSL_LIBS=''` for a test nginx that statically links OpenSSL.

@@ -26,7 +26,11 @@ printf 'deb [arch=amd64 signed-by=/usr/share/keyrings/runcloud.gpg] https://rele
 apt-get update
 apt-get install --no-install-recommends -y \
     "nginx-rc=$package_version" build-essential binutils libssl-dev \
-    libpcre2-dev zlib1g-dev libgd-dev libgeoip-dev openssl python3 python3-h2
+    libpcre2-dev zlib1g-dev libgd-dev libgeoip-dev openssl python3 python3-h2 python3-venv
+
+python3 -m venv --system-site-packages /tmp/ja4-quic-tests
+/tmp/ja4-quic-tests/bin/python3 -m pip install --no-cache-dir -r tests/requirements-quic.txt
+export PATH="/tmp/ja4-quic-tests/bin:$PATH"
 
 printf '%s  /inputs/openresty-1.31.9.1.tar.gz\n' "$source_sha256" | sha256sum --check
 mkdir -p /tmp/ja4-runcloud-source
@@ -47,7 +51,7 @@ if readelf -d "$module" | grep -Eq 'NEEDED.*lib(ssl|crypto)'; then
 fi
 make test
 NGINX_BINARY=/usr/local/sbin/nginx-rc JA4_MODULE="$module" \
-    JA4_OPENSSL_LIBS='' make integration BUILD_DIR="$source_dir"
+    JA4_OPENSSL_LIBS='' JA4_EXPECT_QUIC=native make integration BUILD_DIR="$source_dir"
 
 mkdir -p dist
 install -m 644 "$module" "dist/${asset}.so"
