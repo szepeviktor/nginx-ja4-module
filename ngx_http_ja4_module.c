@@ -8,24 +8,17 @@
 
 static int ngx_http_ja4_index = -1;
 
-static void
-ngx_http_ja4_free(void *parent, void *ptr, CRYPTO_EX_DATA *ad, int idx,
-    long argl, void *argp)
-{
-    ja4_result *result = ptr;
-    (void) parent; (void) ad; (void) idx; (void) argl; (void) argp;
-    if (result != NULL) {
-        free(result->raw);
-        free(result);
-    }
-}
-
+/* Keep the result in the connection pool, which outlives the SSL object.
+ * OpenSSL ex_data free callbacks remain registered process-wide even after
+ * a reload unloads the module, so they must not point into this module. */
 static void
 ngx_http_ja4_observe(int write_p, int version, int content_type,
     const void *buffer, size_t length, SSL *ssl, void *arg)
 {
     const unsigned char *message = buffer;
-    ja4_result *result;
+    ngx_connection_t *c;
+    ja4_result *result, computed;
+    size_t size;
     (void) version; (void) arg;
 
     if (write_p || content_type != SSL3_RT_HANDSHAKE || length == 0
@@ -35,16 +28,28 @@ ngx_http_ja4_observe(int write_p, int version, int content_type,
         return;
     }
 
-    result = calloc(1, sizeof(*result));
-    if (result == NULL) {
+    c = ngx_ssl_get_connection(ssl);
+    if (c == NULL || c->pool == NULL) {
         return;
     }
-    if (!SSL_set_ex_data(ssl, ngx_http_ja4_index, result)) {
-        free(result);
+
+    result = ngx_pcalloc(c->pool, sizeof(*result));
+    if (result == NULL || !SSL_set_ex_data(ssl, ngx_http_ja4_index, result)) {
         return;
     }
     /* Even a failed parse marks the initial hello as seen. Keep it across HRR. */
-    (void) ja4_compute(message, length, result);
+    if (!ja4_compute(message, length, &computed)) {
+        return;
+    }
+
+    size = ngx_strlen(computed.raw) + 1;
+    result->raw = ngx_pnalloc(c->pool, size);
+    if (result->raw != NULL) {
+        ngx_memcpy(result->fingerprint, computed.fingerprint,
+                   sizeof(result->fingerprint));
+        ngx_memcpy(result->raw, computed.raw, size);
+    }
+    free(computed.raw);
 }
 
 static ngx_int_t
@@ -99,8 +104,7 @@ ngx_http_ja4_init(ngx_conf_t *cf)
     ngx_uint_t i;
 
     if (ngx_http_ja4_index == -1) {
-        ngx_http_ja4_index = SSL_get_ex_new_index(0, NULL, NULL, NULL,
-                                                ngx_http_ja4_free);
+        ngx_http_ja4_index = SSL_get_ex_new_index(0, NULL, NULL, NULL, NULL);
         if (ngx_http_ja4_index == -1) {
             return NGX_ERROR;
         }
