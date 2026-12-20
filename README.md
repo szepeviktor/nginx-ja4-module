@@ -209,8 +209,12 @@ TCP fingerprints start with `t`; QUIC fingerprints start with `q`, including
 `$ja4_raw`. Existing TCP blocklist entries do not automatically cover QUIC
 clients, whose ALPN and other ClientHello fields may also differ.
 
-The capture path is selected at compile time. Native OpenSSL QUIC builds use
-the message callback; compatibility builds use the ClientHello accessors.
+HTTP/3 is supported through two capture paths, selected at compile time:
+
+- **Native OpenSSL QUIC API:** capture the ClientHello through the message callback.
+- **nginx OpenSSL compatibility layer:** read the ClientHello through OpenSSL's
+  accessors, preserving nginx's own QUIC message callback and SNI handling.
+
 There is no runtime switch. RunCloud builds explicitly set
 `JA4_QUIC_MODE=native` because nginx-rc's static OpenSSL can be newer than the
 build system's headers. Ordinary builds use `JA4_QUIC_MODE=auto` (the default).
