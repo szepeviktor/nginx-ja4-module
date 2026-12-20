@@ -109,7 +109,7 @@ int ja4_compute_transport(const unsigned char *message, size_t length,
     if (!result) return 0;
     memset(result, 0, sizeof(*result));
     if (transport != 't' && transport != 'q') return 0;
-    if (!message || length < 4 || length > 131072 || message[0] != 1 ||
+    if (!message || length < 4 || length > JA4_MAX_MESSAGE || message[0] != 1 ||
         (((size_t)message[1] << 16) | ((size_t)message[2] << 8) | message[3]) != length - 4)
         return 0;
     c.p = message + 4; c.n = length - 4;

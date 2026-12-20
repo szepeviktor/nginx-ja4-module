@@ -62,17 +62,13 @@ Use packages from the same Debian release and repository. If nginx comes from
 nginx.org or a custom build, use its matching source and build options instead
 of Debian's `nginx-dev` (see the source-build instructions below).
 
-From this repository's root, copy the build tree into a writable directory and
-build only the dynamic module:
+From this repository's root, build the dynamic module in a temporary directory.
+The Makefile copies the development files there and checks `/usr/sbin/nginx -V`.
+It adds `--with-http_v3_module` when the installed nginx has HTTP/3 support.
 
 ```sh
-JA4_MODULE_DIR="$(pwd)"
 NGINX_BUILD_DIR="$(mktemp -d /tmp/nginx-ja4-build.XXXXXX)"
-cp -a /usr/share/nginx/src/. "$NGINX_BUILD_DIR/"
-cd "$NGINX_BUILD_DIR"
-./configure --with-compat --with-http_ssl_module \
-    --add-dynamic-module="$JA4_MODULE_DIR"
-make modules
+make NGINX_BINARY=/usr/sbin/nginx BUILD_DIR="$NGINX_BUILD_DIR"
 ```
 
 Keep the repository in place during compilation: the module also builds
@@ -114,19 +110,33 @@ against the matching package/source and verify again with `nginx -t`.
 
 ## Build against other nginx sources
 
-Use the nginx source version matching the target nginx binary and its build
-options (`nginx -V`). You need a C toolchain and OpenSSL development headers.
-Run from that nginx source directory, replacing the module path:
+Use the nginx source version matching the target executable. You need a C
+toolchain and OpenSSL development headers. For a target built with
+`--with-compat`, run this from the module repository, replacing both paths.
 
 ```sh
-./configure --with-compat --with-http_ssl_module \
-    --add-dynamic-module=/absolute/path/to/nginx-ja4-module
-make modules
+make NGINX_SOURCE=/path/to/nginx-source NGINX_BINARY=/path/to/nginx
 ```
 
-The output is `objs/ngx_http_ja4_module.so`. Install it in your nginx modules
-directory. `--with-compat` does not make binaries portable across nginx versions
-or arbitrary build configurations. The shared parser sources must remain in this directory when compiling.
+The output is `build/objs/ngx_http_ja4_module.so`. Install it in your nginx
+modules directory. Without `NGINX_BINARY`, Make looks for `nginx` on `PATH`
+and then at `/usr/sbin/nginx`. If neither is available, the build warns and
+continues without HTTP/3 capture.
+
+Automatic detection only adds `--with-http_v3_module` to the default flags.
+For cross-builds or custom configurations, set `NGINX_CONFIGURE` to the complete
+set of required flags. This skips detection. For example, a compatible target
+with HTTP/3 can use the following command.
+
+```sh
+make NGINX_SOURCE=/path/to/nginx-source \
+    NGINX_CONFIGURE="--with-compat --with-http_ssl_module --with-http_v2_module --with-http_v3_module"
+```
+
+If running `./configure` directly, include `--with-http_v3_module` whenever
+the target's `nginx -V` lists it. Match the other build options as well.
+`--with-compat` does not make binaries portable across nginx versions
+or arbitrary build configurations.
 See nginx's [build options](https://nginx.org/en/docs/configure.html) for
 `--with-compat` and `--add-dynamic-module`.
 
@@ -194,13 +204,12 @@ and shared by keepalive requests, HTTP/2 streams and HTTP/3 streams. State belon
 connection pool, so reloading into a configuration without the module is safe.
 When upgrading from a version that registered an OpenSSL free callback, fully
 restart nginx once to clear that callback from the existing master process.
-ALPN and certificate callbacks are left untouched. This module installs an
-OpenSSL context message callback. On nginx's OpenSSL QUIC compatibility path,
-it also installs a ClientHello callback and reconstructs the handshake from
-OpenSSL's accessors, leaving nginx's per-connection message callback intact.
-Where nginx has its own ClientHello callback for SNI, the module delegates to it.
-Other modules replacing either capture callback can conflict; unknown callbacks
-cannot be chained. DTLS and stream/mail modules are outside its scope.
+The module leaves SNI, ALPN and certificate callbacks untouched. It installs an
+OpenSSL context message callback. On compatibility builds it also wraps the
+context's existing info callback to start capture on QUIC connections.
+Other modules replacing either callback can conflict. If the QUIC read BIO
+already has an extended callback or callback argument, capture is skipped.
+DTLS and stream/mail modules are outside the module's scope.
 Target OpenSSL 1.1.1 or 3.x; the tested build uses nginx 1.28.0 and OpenSSL 3.x.
 
 ## HTTP/3
@@ -212,8 +221,13 @@ clients, whose ALPN and other ClientHello fields may also differ.
 HTTP/3 is supported through two capture paths, selected at compile time:
 
 - **Native OpenSSL QUIC API:** capture the ClientHello through the message callback.
-- **nginx OpenSSL compatibility layer:** read the ClientHello through OpenSSL's
-  accessors, preserving nginx's own QUIC message callback and SNI handling.
+- **nginx OpenSSL compatibility layer:** observe reads from nginx's memory BIO
+  and assemble the first ClientHello across TLS records. nginx keeps its own
+  QUIC message callback.
+
+On compatibility builds, v1.1.0 omitted extensions that OpenSSL did not
+recognize. Both capture paths now include all non-GREASE extension IDs.
+Review stored HTTP/3 fingerprints and rules derived from v1.1.0 after upgrading.
 
 There is no runtime switch. RunCloud builds explicitly set
 `JA4_QUIC_MODE=native` because nginx-rc's static OpenSSL can be newer than the
@@ -224,13 +238,16 @@ build system's headers. Ordinary builds use `JA4_QUIC_MODE=auto` (the default).
 | Debian 12 | 1.22.1 | No HTTP/3 in the package |
 | Ubuntu 22.04 | 1.18.0 | No HTTP/3 in the package |
 | Ubuntu 24.04 | 1.24.0 | No HTTP/3 in the package |
-| Debian 13 | 1.26.3 | Compatibility ClientHello callback |
-| Ubuntu 26.04 | 1.28.3 | Compatibility ClientHello callback |
+| Debian 13 | 1.26.3 | Compatibility BIO capture |
+| Ubuntu 26.04 | 1.28.3 | Compatibility BIO capture |
 | RunCloud on Ubuntu 22.04, 24.04, 26.04 | nginx-rc 1.31.9.1 | Native message callback |
 
-For a local HTTP/3 build, add `--with-http_v3_module` to `NGINX_CONFIGURE`
-alongside the existing configure flags. The module must be built with QUIC
-enabled when the target nginx uses it. Enable HTTP/3 in nginx with
+An nginx built with `--with-compat` can load a module compiled without QUIC.
+If a QUIC listener is configured, `nginx -t` and startup warn that JA4 HTTP/3
+capture is disabled. The check still succeeds and both variables are empty on
+HTTP/3. Rebuild the module with `--with-http_v3_module` as described above.
+
+Enable HTTP/3 in nginx with
 `listen 443 quic;` alongside the existing `listen 443 ssl;` and the usual
 certificate settings. Merely loading this module does not enable HTTP/3.
 
@@ -264,19 +281,23 @@ module while checking TLS connections and worker stability. No system
 configuration is changed.
 
 HTTP/3 targets require the dependencies in `tests/requirements-quic.txt`.
-Tests compare both variables with the ClientHello actually serialized by
-aioquic, cover SNI and its absence, concurrent and sequential HTTP/3 streams,
-session resumption, TCP on the same port, and unloading/reloading the module.
+Tests compare both variables with the ClientHello serialized by aioquic,
+including fragmented handshakes, unrecognized extensions and GREASE. They
+cover SNI and its absence, concurrent and sequential HTTP/3 streams, session
+resumption, TCP on the same port, and unloading/reloading the module.
 The release matrix requires `JA4_EXPECT_QUIC=none`, `compat` or `native` for
 each target and checks the compiled capture path. Targets without HTTP/3 must
 reject a QUIC listener; HTTP/3 targets must produce a correct fingerprint and
 never silently skip for a missing client dependency or missing capture.
+On HTTP/3 targets built with `--with-compat`, set `JA4_NO_QUIC_MODULE` to a
+second module built without `--with-http_v3_module` to test that only a QUIC
+listener triggers the configuration warning.
 
 Allocation-failure tests relink the matching build's module objects into a
 temporary test module with GNU linker wrappers; release modules contain no
 fault-injection code. They fail each of the six parser/connection allocation
-sites under TLS 1.2 and 1.3 and QUIC (eight sites on the compatibility path,
-including the OpenSSL extension list and reconstructed handshake), check missing
+sites under TLS 1.2 and 1.3 and QUIC (seven sites on the compatibility path,
+including the ClientHello buffer), check missing
 variables and keepalive/HTTP/3 responses,
 verify recovery on the next connection, and account for every parser allocation
 and free. `make integration` runs these tests using `BUILD_DIR` (default: `build`);

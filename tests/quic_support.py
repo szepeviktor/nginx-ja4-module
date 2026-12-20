@@ -44,13 +44,16 @@ class H3Client(QuicConnectionProtocol):
             del self.pending[stream]
 
 
-async def exchange(port, hostname='localhost', ticket=None, tickets=None, streams=2):
+async def exchange(port, hostname='localhost', ticket=None, tickets=None, streams=2,
+                   extra_extensions=()):
     hellos = []
     original = tls.push_client_hello
 
     def capture(buffer, hello):
         start = buffer.tell()
-        original(buffer, hello)
+        with patch.object(hello, 'other_extensions',
+                          [*hello.other_extensions, *extra_extensions]):
+            original(buffer, hello)
         hellos.append(buffer.data_slice(start, buffer.tell()))
 
     configuration = QuicConfiguration(is_client=True, alpn_protocols=H3_ALPN,

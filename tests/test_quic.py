@@ -14,6 +14,8 @@ import unittest
 from test_ja4 import ParserHarness
 from tls_support import TLSClient, TLSChecks, free_port
 
+MISMATCH_WARNING = 'JA4 HTTP/3 capture disabled'
+
 
 class QuicTests(ParserHarness):
     @classmethod
@@ -103,17 +105,38 @@ class QuicTests(ParserHarness):
 
     def test_build_capability(self):
         symbols = subprocess.check_output(['nm', '-D', self.module], text=True)
-        compatibility = 'SSL_client_hello_get1_extensions_present' in symbols
+        compatibility = 'BIO_set_callback_ex' in symbols
         if self.expected is not None:
             self.assertEqual(compatibility, self.expected == 'compat',
                              'Module was compiled for the wrong QUIC capture path')
         check = subprocess.run(self.command + ['-t'], capture_output=True, text=True)
         if self.have_quic:
             self.assertEqual(check.returncode, 0, check.stderr)
+            self.assertNotIn(MISMATCH_WARNING, check.stderr)
         else:
             self.assertNotEqual(check.returncode, 0)
             self.assertRegex(check.stderr, r'invalid parameter "quic"|'
                              r'the "quic" parameter requires ngx_http_v3_module')
+
+    @unittest.skipUnless(os.environ.get('JA4_NO_QUIC_MODULE'),
+                         'Requires a second module built without HTTP/3')
+    def test_mismatched_module_warning(self):
+        self.assertTrue(self.have_quic)
+        module = Path(os.environ['JA4_NO_QUIC_MODULE']).resolve()
+        config = self.root / 'mismatch.conf'
+        contents = self.config.read_text().replace(self.module, str(module))
+        for quic in (True, False):
+            with self.subTest(quic=quic):
+                config.write_text(contents if quic else contents.replace(
+                    f'listen 127.0.0.1:{self.port} quic;', ''))
+                check = subprocess.run([self.binary, '-p', str(self.root),
+                                        '-c', str(config), '-t'],
+                                       capture_output=True, text=True)
+                self.assertEqual(check.returncode, 0, check.stderr)
+                self.assertEqual(check.stderr.count(MISMATCH_WARNING),
+                                 1 if quic else 0, check.stderr)
+                if quic:
+                    self.assertIn('--with-http_v3_module', check.stderr)
 
     def assert_replies(self, hello, replies, flag='d', vhost='first'):
         expected = tuple('[q' + value[1:] + ']' for value in self.compute(hello))
@@ -134,6 +157,24 @@ class QuicTests(ParserHarness):
             with self.subTest(host=host):
                 hello, replies, _ = self.fetch(self.port, hostname=host)
                 self.assert_replies(hello, replies, flag, vhost)
+
+    def test_unrecognized_extensions(self):
+        self.require_quic()
+        # ALPS and a private-use extension must survive capture, even when
+        # OpenSSL doesn't recognize them. GREASE must still be filtered.
+        for size in (0, 4096):
+            with self.subTest(padding=size):
+                hello, replies, _ = self.fetch(self.port, extra_extensions=[
+                    (0x0a0a, b''), (0xff02, bytes(size)),
+                    (0x44cd, b'\x00\x03\x02h3'),
+                ])
+                if size:
+                    self.assertGreater(len(hello), 1200)
+                self.assert_replies(hello, replies)
+                raw = replies[0][0]['x-ja4-raw']
+                self.assertIn('44cd', raw)
+                self.assertIn('ff02', raw)
+                self.assertNotIn('0a0a', raw)
 
     def test_session_resumption(self):
         self.require_quic()

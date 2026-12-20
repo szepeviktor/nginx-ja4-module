@@ -1,6 +1,15 @@
 NGINX_SOURCE ?= /usr/share/nginx/src
 BUILD_DIR ?= $(CURDIR)/build
-NGINX_CONFIGURE ?= --with-compat --with-http_ssl_module --with-http_v2_module
+NGINX_BINARY ?= $(or $(shell command -v nginx),$(wildcard /usr/sbin/nginx))
+NGINX_CONFIGURE ?= --with-compat --with-http_ssl_module --with-http_v2_module $(http_v3_flag)
+
+# Probe only for a default build. Never replay arbitrary flags from nginx -V.
+nginx_version = $(shell version=$$("$(NGINX_BINARY)" -V 2>&1) && printf '%s\n' "$$version")
+detect_http_v3 = $(if $(findstring configure arguments:,$(1)),\
+    $(filter --with-http_v3_module,$(1)),\
+    $(error Cannot read configure arguments from "$(NGINX_BINARY)" -V. Set NGINX_BINARY or NGINX_CONFIGURE))
+http_v3_flag = $(if $(NGINX_BINARY),$(call detect_http_v3,$(nginx_version)),\
+    $(warning nginx not found. Building without HTTP/3 capture. Set NGINX_BINARY or NGINX_CONFIGURE to target HTTP/3))
 
 .PHONY: all test integration clean
 all:

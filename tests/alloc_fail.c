@@ -8,9 +8,6 @@ void *__real_malloc(size_t size);
 void __real_free(void *ptr);
 void *__real_ngx_pcalloc(ngx_pool_t *pool, size_t size);
 void *__real_ngx_pnalloc(ngx_pool_t *pool, size_t size);
-int __real_SSL_client_hello_get1_extensions_present(SSL *ssl, int **out,
-    size_t *count);
-void __real_CRYPTO_free(void *ptr, const char *file, int line);
 
 static unsigned attempts;
 
@@ -53,20 +50,4 @@ void *__wrap_ngx_pcalloc(ngx_pool_t *pool, size_t size)
 void *__wrap_ngx_pnalloc(ngx_pool_t *pool, size_t size)
 {
     return fail() ? NULL : __real_ngx_pnalloc(pool, size);
-}
-
-int __wrap_SSL_client_hello_get1_extensions_present(SSL *ssl, int **out,
-    size_t *count)
-{
-    int ok;
-    if (fail()) return 0;
-    ok = __real_SSL_client_hello_get1_extensions_present(ssl, out, count);
-    if (ok && *out != NULL) record("alloc", *out);
-    return ok;
-}
-
-void __wrap_CRYPTO_free(void *ptr, const char *file, int line)
-{
-    if (ptr != NULL) record("free", ptr);
-    __real_CRYPTO_free(ptr, file, line);
 }

@@ -42,7 +42,7 @@ include objs/Makefile
 .PHONY: ja4_allocation_test
 ja4_allocation_test: {objects[1]}
 \t$(CC) $(CFLAGS) -fPIC $(ALL_INCS) -c "{ROOT / 'tests/alloc_fail.c'}" -o "{cls.root / 'wrapper.o'}"
-\t$(LINK) -shared -o "{cls.module}" $^ "{cls.root / 'wrapper.o'}" $(JA4_TEST_LIBS) -Wl,--wrap=malloc,--wrap=free,--wrap=ngx_pcalloc,--wrap=ngx_pnalloc,--wrap=SSL_client_hello_get1_extensions_present,--wrap=CRYPTO_free
+\t$(LINK) -shared -o "{cls.module}" $^ "{cls.root / 'wrapper.o'}" $(JA4_TEST_LIBS) -Wl,--wrap=malloc,--wrap=free,--wrap=ngx_pcalloc,--wrap=ngx_pnalloc
 ''')
         subprocess.run(['make', '-f', str(helper), 'ja4_allocation_test',
                         'JA4_TEST_LIBS=' + os.environ.get('JA4_OPENSSL_LIBS', '-lssl -lcrypto')],
@@ -164,11 +164,9 @@ ja4_allocation_test: {objects[1]}
     def test_each_quic_allocation_failure(self):
         if not self.have_quic:
             self.skipTest('Packaged nginx has no HTTP/3')
-        # Compatibility capture additionally allocates an extension-type list
-        # through OpenSSL and a reconstructed ClientHello. The binary contains
-        # exactly one capture path, so count its direct accessor reference.
+        # Compatibility capture also allocates the ClientHello buffer.
         symbols = subprocess.check_output(['nm', '-D', os.environ['JA4_MODULE']], text=True)
-        count = 8 if 'SSL_client_hello_get1_extensions_present' in symbols else 6
+        count = 7 if 'BIO_set_callback_ex' in symbols else 6
         for failure in range(1, count + 1):
             with self.subTest(allocation=failure):
                 self.run_failure(failure, ssl.TLSVersion.TLSv1_3, quic=True)

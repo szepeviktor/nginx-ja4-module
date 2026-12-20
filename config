@@ -13,12 +13,6 @@ case ${JA4_QUIC_MODE-auto} in
     *) echo "JA4_QUIC_MODE must be auto or native"; exit 1 ;;
 esac
 
-# New nginx releases use this exported callback for SNI. Preserve it when
-# wrapping the ClientHello callback on the QUIC compatibility path.
-if grep -q 'int ngx_ssl_client_hello_callback(' src/event/ngx_event_openssl.h; then
-    have=NGX_JA4_NGINX_CLIENT_HELLO . auto/have
-fi
-
 ngx_module_type=HTTP
 ngx_module_name=ngx_http_ja4_module
 ngx_module_srcs="$ngx_addon_dir/ngx_http_ja4_module.c $ngx_addon_dir/ja4.c"

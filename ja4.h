@@ -3,6 +3,8 @@
 
 #include <stddef.h>
 
+#define JA4_MAX_MESSAGE 131072
+
 typedef struct {
     char fingerprint[37];
     char *raw;
