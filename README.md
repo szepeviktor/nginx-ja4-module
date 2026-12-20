@@ -189,11 +189,15 @@ parses have missing variables (empty when interpolated, `-` in access logs).
 Client headers never supply the values. TLS must terminate at this nginx.
 
 The initial ClientHello is retained across HelloRetryRequest and renegotiation,
-and shared by keepalive requests and HTTP/2 streams. State belongs to the OpenSSL
-SSL object and is freed with it. SNI, ALPN and certificate callbacks are left
+and shared by keepalive requests and HTTP/2 streams. State belongs to nginx's
+connection pool, so reloading into a configuration without the module is safe.
+When upgrading from a version that registered an OpenSSL free callback, fully
+restart nginx once to clear that callback from the existing master process.
+SNI, ALPN and certificate callbacks are left
 untouched. This module installs an OpenSSL context message callback; another
 module installing the same callback can conflict, and unknown callbacks cannot
 be chained. HTTP/3/QUIC, DTLS and stream/mail modules are outside its scope.
+QUIC fingerprinting is deferred to preserve existing JA4 blocklist behavior; existing rules are not guaranteed to cover HTTP/3 connections.
 Target OpenSSL 1.1.1 or 3.x; the tested build uses nginx 1.28.0 and OpenSSL 3.x.
 
 ## Tests
@@ -206,12 +210,28 @@ python3 tests/test_ja4.py
 NGINX_BINARY=/path/to/nginx/objs/nginx \
 JA4_MODULE=/path/to/nginx/objs/ngx_http_ja4_module.so \
 python3 tests/test_nginx.py
+NGINX_BINARY=/path/to/nginx/objs/nginx \
+JA4_MODULE=/path/to/nginx/objs/ngx_http_ja4_module.so \
+python3 tests/test_reload.py
+NGINX_BINARY=/path/to/nginx/objs/nginx \
+NGINX_BUILD_DIR=/path/to/nginx \
+python3 tests/test_allocations.py
 ```
 
 Tests run an isolated, unprivileged loopback server with temporary certificates.
 They compare exported values with the actual ClientHello for TLS 1.2/1.3,
 keepalive, SNI, absent SNI, session resumption and HelloRetryRequest. HTTP/2
-tests use the optional Python `h2` package. No system configuration is changed.
+tests use the optional Python `h2` package. Reload tests remove and restore the
+module while checking TLS connections and worker stability. No system
+configuration is changed.
+
+Allocation-failure tests relink the matching build's module objects into a
+temporary test module with GNU linker wrappers; release modules contain no
+fault-injection code. They fail each of the six parser/connection allocation
+sites under TLS 1.2 and 1.3, check missing variables and keepalive responses,
+verify recovery on the next connection, and account for every parser allocation
+and free. `make integration` runs these tests using `BUILD_DIR` (default: `build`);
+set `JA4_OPENSSL_LIBS=''` for a test nginx that statically links OpenSSL.
 
 Implementation references: [nginx SSL module source](https://github.com/nginx/nginx/blob/release-1.28.0/src/http/modules/ngx_http_ssl_module.c)
 and [OpenSSL message callback API](https://docs.openssl.org/3.0/man3/SSL_CTX_set_msg_callback/).
