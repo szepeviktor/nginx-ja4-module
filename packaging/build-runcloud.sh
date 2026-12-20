@@ -46,7 +46,8 @@ if readelf -d "$module" | grep -Eq 'NEEDED.*lib(ssl|crypto)'; then
     exit 1
 fi
 make test
-NGINX_BINARY=/usr/local/sbin/nginx-rc JA4_MODULE="$module" make integration
+NGINX_BINARY=/usr/local/sbin/nginx-rc JA4_MODULE="$module" \
+    JA4_OPENSSL_LIBS='' make integration BUILD_DIR="$source_dir"
 
 mkdir -p dist
 install -m 644 "$module" "dist/${asset}.so"

@@ -13,6 +13,8 @@ test:
 
 integration:
 	python3 tests/test_nginx.py
+	python3 tests/test_reload.py
+	NGINX_BUILD_DIR="$(BUILD_DIR)" python3 tests/test_allocations.py
 
 clean:
 	rm -rf build tests/__pycache__
